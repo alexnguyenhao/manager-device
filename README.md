@@ -70,11 +70,30 @@ Có thể thêm, sửa hoặc ngừng sử dụng phòng ban tại **Cơ cấu t
 
 ## Tải bản phát hành
 
-Bộ cài Windows (.exe) và AppImage Linux được tạo tự động bởi GitHub Actions:
+Bộ cài Windows (.exe), AppImage Linux và DMG macOS được tạo tự động bởi GitHub Actions:
 
 **https://github.com/alexnguyenhao/manager-device/releases/latest**
 
-Tải `ManagerDevice-Setup-1.0.5.exe`, chạy và làm theo hướng dẫn cài đặt. Ứng dụng chạy hoàn toàn cục bộ, dữ liệu lưu trên máy người dùng. File Excel mẫu nhập thiết bị cũng được đính kèm trong mục **Assets** của bản phát hành.
+Tải `ManagerDevice-Setup-<phiên bản>.exe`, chạy và làm theo hướng dẫn cài đặt. Ứng dụng chạy hoàn toàn cục bộ, dữ liệu lưu trên máy người dùng. File Excel mẫu nhập thiết bị cũng được đính kèm trong mục **Assets** của bản phát hành.
+
+### Bản macOS
+
+- Chọn `ManagerDevice-<phiên bản>-arm64.dmg` cho Apple Silicon (M1–M4), `-x64.dmg` cho Intel.
+- Bản build **không có Apple Developer ID**, được ký ad-hoc tự động bởi hook `scripts/after-pack.js`.
+  Lần mở đầu tiên macOS vẫn có thể cảnh báo: chuột phải vào app → **Open** → **Open**, hoặc chạy:
+
+  ```bash
+  xattr -dr com.apple.quarantine "/Applications/Manager Device.app"
+  ```
+
+- Nếu thấy thông báo *"is damaged and can't be opened"* (bản cũ trước 1.0.7), ký lại tại máy:
+
+  ```bash
+  codesign --force --deep --sign - "/Applications/Manager Device.app"
+  ```
+
+- Muốn phân phối không cần thao tác thủ công: cần **Apple Developer ID** (99 USD/năm) và bật
+  notarize trong `electron-builder.yml` (`identity`, `notarize`).
 
 ---
 

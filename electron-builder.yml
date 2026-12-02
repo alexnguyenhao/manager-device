@@ -14,6 +14,9 @@ files:
 
 asar: true
 
+# Ký ad-hoc cho macOS sau khi pack (xem scripts/after-pack.js).
+afterPack: ./scripts/after-pack.js
+
 win:
   target:
     - target: nsis
