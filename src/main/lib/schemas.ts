@@ -273,6 +273,14 @@ export const reportSchema = z.object({
   toDate: dateString
 })
 
+export const fixedAssetBookSchema = z.object({
+  year: z.coerce.number().int().min(2000).max(2100),
+  categoryId: optionalId,
+  departmentId: optionalId,
+  block: blockSchema.nullable().optional(),
+  onlyValued: z.boolean().optional()
+})
+
 /* ---------------------- Hạ tầng CNTT & HTTT --------------------------- */
 
 export const infrastructureSchema = z.object({
@@ -342,6 +350,7 @@ export const systemFileIdSchema = z.coerce.number().int().positive()
 
 export const settingsSchema = z.object({
   companyName: z.string().trim().max(200).optional(),
+  budgetCode: z.string().trim().max(30).optional(),
   companyAddress: z.string().trim().max(300).optional(),
   companyPhone: z.string().trim().max(30).optional(),
   companyEmail: z.string().trim().max(150).optional(),

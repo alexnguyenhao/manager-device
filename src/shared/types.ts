@@ -563,6 +563,17 @@ export interface ReportParams {
   toDate?: string | null
 }
 
+/** Tham số xuất Sổ tài sản cố định (Mẫu S24-H). */
+export interface FixedAssetBookParams {
+  /** Năm lập sổ, khấu hao tính đến 31/12 của năm này. */
+  year: number
+  categoryId?: number | null
+  departmentId?: number | null
+  block?: OrgBlock | null
+  /** Chỉ lấy tài sản đã có nguyên giá hoặc ngày đưa vào sử dụng. */
+  onlyValued?: boolean
+}
+
 export interface ReportRow {
   id: number
   code: string
@@ -662,6 +673,8 @@ export interface LogListParams {
 
 export interface AppSettings {
   companyName: string
+  /** Mã đơn vị quan hệ ngân sách (QHNS) dùng trên sổ, báo cáo. */
+  budgetCode: string
   companyAddress: string
   companyPhone: string
   companyEmail: string

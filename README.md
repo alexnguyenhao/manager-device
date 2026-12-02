@@ -189,6 +189,18 @@ Vào **Thiết bị → Excel → Xuất kèm cấu hình đầy đủ**.
 
 ---
 
+## Xuất sổ tài sản cố định (Mẫu số S24-H)
+
+Vào **Báo cáo → Xuất sổ TSCĐ** (chọn **Năm sổ** và có thể chỉ lấy tài sản đã có nguyên giá).
+
+- Xuất đúng bố cục **Sổ tài sản cố định — Mẫu số S24-H** ban hành theo Thông tư 24/2024/TT-BTC: mã QHNS, tên đơn vị, tiêu đề cột nhiều tầng, dòng "Loại tài sản", dòng "Cộng" và phần ký.
+- Khấu hao (hao mòn) tính theo năm giống sổ: `Lũy kế = nguyên giá × tỷ lệ %/năm × số năm đã sử dụng`, dừng ở nguyên giá; tỷ lệ %/năm = `12 / thời gian khấu hao (tháng)`.
+- Cột **Tên, đặc điểm, ký hiệu TSCĐ** ghi tên thiết bị kèm model, số serial và toàn bộ thông số cấu hình.
+- Sheet phụ **Cấu hình thiết bị** liệt kê cấu hình đầy đủ, nguyên giá, tỷ lệ hao mòn/năm và giá trị còn lại để đối chiếu.
+- Tên tệp: `So_TSCD_<năm>_<đơn vị>.xlsx`.
+
+---
+
 ## Hạ tầng CNTT & hệ thống thông tin
 
 Chức năng phục vụ quản lý tập trung hạ tầng và danh mục HTTT, đáp ứng báo cáo, kiểm tra, thanh tra an toàn thông tin.

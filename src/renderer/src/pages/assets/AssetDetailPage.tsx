@@ -38,6 +38,8 @@ import {
   getEffectiveSpecFields
 } from '@shared/spec-presets'
 import {
+  annualDepreciationRate,
+  computeYearlyDepreciation,
   formatCurrency,
   formatDate,
   formatDateTime,
@@ -223,6 +225,17 @@ export function AssetDetailPage() {
   const valuePercent =
     asset.purchasePrice > 0 ? (asset.currentValue / asset.purchasePrice) * 100 : 0
 
+  const bookYear = new Date().getFullYear()
+  const bookDepreciation = computeYearlyDepreciation(
+    {
+      purchaseDate: asset.purchaseDate,
+      purchasePrice: asset.purchasePrice,
+      depreciationMonths: asset.depreciationMonths,
+      salvageValue: asset.salvageValue
+    },
+    bookYear
+  )
+
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-2 text-[12px] text-slate-400">
@@ -305,6 +318,11 @@ export function AssetDetailPage() {
               </p>
               <p className="mt-2 text-[10.5px] text-slate-400">
                 {formatCurrency(asset.monthlyDepreciation)}/tháng · {asset.ageMonths} tháng sử dụng
+              </p>
+              <p className="mt-1 text-[10.5px] text-slate-400">
+                Sổ TSCĐ {bookYear}: {formatCurrency(bookDepreciation.accumulatedDepreciation)} lũy kế
+                {' · '}
+                {formatCurrency(bookDepreciation.depreciationThisYear)}/năm
               </p>
             </div>
             <div className="card p-4">
@@ -696,6 +714,14 @@ export function AssetDetailPage() {
                 <span className="text-slate-500 dark:text-slate-400">Thời gian khấu hao</span>
                 <span className="font-medium text-slate-800 dark:text-slate-100">
                   {asset.depreciationMonths || '—'} tháng
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 dark:text-slate-400">Tỷ lệ hao mòn/năm</span>
+                <span className="font-medium text-slate-800 dark:text-slate-100">
+                  {asset.depreciationMonths
+                    ? `${(annualDepreciationRate(asset.depreciationMonths) * 100).toFixed(2).replace('.', ',')}%`
+                    : '—'}
                 </span>
               </div>
               <div className="flex items-center justify-between">

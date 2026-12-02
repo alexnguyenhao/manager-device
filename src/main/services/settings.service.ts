@@ -14,6 +14,7 @@ export {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   companyName: 'Ủy ban nhân dân xã',
+  budgetCode: '',
   companyAddress: '',
   companyPhone: '',
   companyEmail: '',
@@ -30,6 +31,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
 const KEY_MAP: Record<keyof AppSettings, string> = {
   companyName: 'company_name',
+  budgetCode: 'budget_code',
   companyAddress: 'company_address',
   companyPhone: 'company_phone',
   companyEmail: 'company_email',

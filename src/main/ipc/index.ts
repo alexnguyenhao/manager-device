@@ -11,6 +11,7 @@ import type {
   AuditScanInput,
   AuthUser,
   CatalogKind,
+  FixedAssetBookParams,
   MaintenanceInput,
   MaintenanceUpdateInput,
   ReportParams,
@@ -150,6 +151,7 @@ import {
   exportAssetConfigExcel,
   exportAssetsExcel,
   exportAuditExcel,
+  exportFixedAssetBookExcel,
   exportReportExcel,
   importAssetsExcel
 } from '../services/excel.service'
@@ -169,6 +171,7 @@ import {
   driveConfigSchema,
   driveFileIdSchema,
   employeeSchema,
+  fixedAssetBookSchema,
   idSchema,
   idsSchema,
   locationSchema,
@@ -511,6 +514,15 @@ export function registerIpcHandlers(): void {
   handle(
     'reports:export',
     (user, params) => exportReportExcel(parse(reportSchema, params ?? {}) as ReportParams, user!),
+    { permission: 'report:read' }
+  )
+  handle(
+    'reports:exportFixedAssetBook',
+    (user, params) =>
+      exportFixedAssetBookExcel(
+        parse(fixedAssetBookSchema, params ?? {}) as FixedAssetBookParams,
+        user!
+      ),
     { permission: 'report:read' }
   )
 

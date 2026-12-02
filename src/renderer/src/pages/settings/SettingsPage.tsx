@@ -611,6 +611,15 @@ export function SettingsPage() {
                   onChange={(event) => update('companyTaxCode', event.target.value)}
                 />
               </Field>
+              <Field label="Mã QHNS" htmlFor="set-budget-code">
+                <Input
+                  id="set-budget-code"
+                  value={draft.budgetCode}
+                  disabled={!canWrite}
+                  placeholder="1150956"
+                  onChange={(event) => update('budgetCode', event.target.value)}
+                />
+              </Field>
               <Field label="Số điện thoại" htmlFor="set-phone">
                 <Input
                   id="set-phone"

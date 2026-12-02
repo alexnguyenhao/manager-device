@@ -13,6 +13,7 @@ import {
 } from 'recharts'
 import {
   BarChart3,
+  BookOpen,
   CalendarDays,
   CircleDollarSign,
   Download,
@@ -157,6 +158,10 @@ export function ReportsPage() {
   const [exporting, setExporting] = useState(false)
   const [search, setSearch] = useState('')
 
+  const [bookYear, setBookYear] = useState(String(new Date().getFullYear()))
+  const [bookOnlyValued, setBookOnlyValued] = useState(false)
+  const [bookExporting, setBookExporting] = useState(false)
+
   const params: ReportParams = useMemo(
     () => ({
       categoryId: categoryId ? Number(categoryId) : null,
@@ -240,6 +245,33 @@ export function ReportsPage() {
     }
   }
 
+  const exportFixedAssetBook = async (): Promise<void> => {
+    const year = Number(bookYear)
+    if (!Number.isFinite(year) || year < 2000 || year > 2100) {
+      toast.error('Năm sổ không hợp lệ', 'Vui lòng chọn năm trong khoảng 2000 – 2100.')
+      return
+    }
+    setBookExporting(true)
+    try {
+      const result = await api.reports.exportFixedAssetBook({
+        year,
+        categoryId: categoryId ? Number(categoryId) : null,
+        departmentId: departmentId ? Number(departmentId) : null,
+        block: block ? (block as OrgBlock) : null,
+        onlyValued: bookOnlyValued
+      })
+      if (result.canceled) return
+      toast.success(
+        'Đã xuất sổ tài sản cố định',
+        result.filePath ? `${result.count ?? 0} thiết bị · ${result.filePath}` : undefined
+      )
+    } catch (error) {
+      toast.error('Không thể xuất sổ tài sản cố định', errorMessage(error))
+    } finally {
+      setBookExporting(false)
+    }
+  }
+
   const filteredRows = useMemo(() => {
     if (!data) return []
     const term = search.trim().toLowerCase()
@@ -293,6 +325,54 @@ export function ReportsPage() {
           </>
         }
       />
+
+      <div className="card mb-3 flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-2.5">
+          <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-300">
+            <BookOpen className="h-4 w-4" />
+          </span>
+          <div>
+            <p className="text-[13px] font-semibold text-slate-800 dark:text-slate-100">
+              Sổ tài sản cố định (Mẫu số S24-H)
+            </p>
+            <p className="mt-0.5 text-[11.5px] muted">
+              Khấu hao theo năm đến 31/12 của năm sổ · kèm tên thiết bị và thông số cấu hình.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11.5px] text-slate-600 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-300">
+            Năm sổ
+            <input
+              type="number"
+              min={2000}
+              max={2100}
+              value={bookYear}
+              onChange={(event) => setBookYear(event.target.value)}
+              className="h-7 w-[64px] rounded-md border border-slate-200 bg-transparent px-1.5 text-center text-[12px] font-semibold tabular-nums text-slate-700 outline-none focus:border-blue-400 dark:border-slate-700 dark:text-slate-100"
+              aria-label="Năm sổ tài sản cố định"
+            />
+          </label>
+          <label className="flex items-center gap-1.5 text-[11.5px] text-slate-600 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={bookOnlyValued}
+              onChange={(event) => setBookOnlyValued(event.target.checked)}
+              className="h-3.5 w-3.5 rounded border-slate-300"
+            />
+            Chỉ tài sản đã có nguyên giá
+          </label>
+          <Button
+            variant="outline"
+            leftIcon={<BookOpen className="h-4 w-4" />}
+            loading={bookExporting}
+            onClick={() => void exportFixedAssetBook()}
+            disabled={!canExport}
+          >
+            Xuất sổ TSCĐ
+          </Button>
+        </div>
+      </div>
 
       <div className="card mb-3 p-3">
         <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center">

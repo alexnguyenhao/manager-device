@@ -8,6 +8,7 @@ import type {
   AuthUser,
   Category,
   ExportResult,
+  FixedAssetBookParams,
   ImportResult,
   ReportParams,
   SpecField
@@ -26,8 +27,16 @@ import {
   AUDIT_RESULT_META,
   MAINTENANCE_TYPE_META
 } from '../../shared/constants'
-import { formatDate, formatNumber, normalizeForSearch, todayISO } from '../../shared/utils'
+import {
+  computeYearlyDepreciation,
+  formatDate,
+  formatNumber,
+  normalizeForSearch,
+  removeDiacritics,
+  todayISO
+} from '../../shared/utils'
 import { formatSpecValue, getEffectiveSpecFields } from '../../shared/spec-presets'
+import { getSettings } from './settings.service'
 
 const HEADER_FILL = '1E40AF'
 const HEADER_FONT = 'FFFFFF'
@@ -515,6 +524,487 @@ export async function exportReportExcel(params: ReportParams, user: AuthUser): P
   if (!result.canceled) {
     logActivity(user, 'Xuất báo cáo tài sản', 'report', null, `${report.summary.total} thiết bị`)
     result.count = report.summary.total
+  }
+  return result
+}
+
+/* -------------------- Sổ tài sản cố định (Mẫu S24-H) -------------------- */
+
+const BOOK_FONT = 'Times New Roman'
+const BOOK_MONEY_FORMAT = '#,##0;(#,##0);"-"'
+const BOOK_RATE_FORMAT = '0.00%'
+const BOOK_HEADER_FILL = 'FFD9E1F2'
+
+interface BookCellOptions {
+  bold?: boolean
+  italic?: boolean
+  size?: number
+  align?: 'left' | 'center' | 'right'
+  wrap?: boolean
+  numFmt?: string
+  border?: boolean
+  fill?: string
+}
+
+function styleBookCell(cell: ExcelJS.Cell, options: BookCellOptions = {}): void {
+  cell.font = {
+    name: BOOK_FONT,
+    size: options.size ?? 11,
+    bold: Boolean(options.bold),
+    italic: Boolean(options.italic)
+  }
+  cell.alignment = {
+    horizontal: options.align,
+    vertical: 'middle',
+    wrapText: options.wrap ?? true
+  }
+  if (options.numFmt) cell.numFmt = options.numFmt
+  if (options.fill) {
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: options.fill } }
+  }
+  cell.border =
+    options.border === false
+      ? {}
+      : {
+          left: { style: 'thin' },
+          right: { style: 'thin' },
+          top: { style: 'thin' },
+          bottom: { style: 'thin' }
+        }
+}
+
+function styleBookRange(
+  sheet: ExcelJS.Worksheet,
+  top: number,
+  left: number,
+  bottom: number,
+  right: number,
+  options: BookCellOptions = {},
+  merge = false
+): void {
+  for (let row = top; row <= bottom; row += 1) {
+    for (let col = left; col <= right; col += 1) {
+      styleBookCell(sheet.getCell(row, col), options)
+    }
+  }
+  if (merge && (top !== bottom || left !== right)) {
+    sheet.mergeCells(top, left, bottom, right)
+  }
+}
+
+/** Tháng/năm đưa vào sử dụng: 06/2024 */
+function monthYear(value?: string | null): string {
+  if (!value) return ''
+  const date = new Date(`${value.slice(0, 10)}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return ''
+  return `${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`
+}
+
+/** Tên thiết bị kèm model, số serial và toàn bộ thông số cấu hình. */
+function bookAssetDescription(asset: Asset, fields: SpecField[]): string {
+  const lines: string[] = [asset.name]
+  if (asset.model) lines.push(`Model: ${asset.model}`)
+  if (asset.serialNumber) lines.push(`S/N: ${asset.serialNumber}`)
+  const specs = specSummary(asset.specs, fields)
+  if (specs) lines.push(specs)
+  return lines.join('\n')
+}
+
+function bookUnitSlug(name: string): string {
+  const words = removeDiacritics(name || '')
+    .replace(/[^A-Za-z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  const tail = words.slice(-2)
+  if (tail.length === 0) return 'Don_vi'
+  return tail.map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join('_')
+}
+
+/**
+ * Xuất Sổ tài sản cố định theo Mẫu số S24-H (Thông tư 24/2024/TT-BTC).
+ *
+ * Khấu hao (hao mòn) tính theo năm: lũy kế = nguyên giá x tỷ lệ %/năm x
+ * số năm đã sử dụng tính đến năm lập sổ. Cột "Tên, đặc điểm, ký hiệu TSCĐ"
+ * ghi kèm model, số serial và thông số cấu hình của thiết bị.
+ */
+export async function exportFixedAssetBookExcel(
+  params: FixedAssetBookParams,
+  user: AuthUser
+): Promise<ExportResult> {
+  const year = Math.min(2100, Math.max(2000, Math.floor(Number(params.year) || new Date().getFullYear())))
+  const settings = getSettings()
+  const categories = listCategories()
+  const categoryById = new Map(categories.map((category) => [category.id, category]))
+  const fieldsByCategory = new Map<number, SpecField[]>()
+  const fieldsOf = (categoryId: number): SpecField[] => {
+    const cached = fieldsByCategory.get(categoryId)
+    if (cached) return cached
+    const fields = getEffectiveSpecFields(categoryById.get(categoryId))
+    fieldsByCategory.set(categoryId, fields)
+    return fields
+  }
+
+  const assets = listAllAssets({
+    categoryId: params.categoryId ?? null,
+    departmentId: params.departmentId ?? null,
+    block: params.block ?? null,
+    sortBy: 'purchaseDate',
+    sortDir: 'asc',
+    pageSize: 20000
+  }).filter((asset) => {
+    if (asset.status === 'disposed' || asset.status === 'lost') return false
+    if (params.onlyValued && asset.purchasePrice <= 0 && !asset.purchaseDate) return false
+    if (!asset.purchaseDate || asset.purchaseDate <= `${year}-12-31`) return true
+    return false
+  })
+
+  const groups = new Map<number, Asset[]>()
+  for (const asset of assets) {
+    const group = groups.get(asset.categoryId) ?? []
+    group.push(asset)
+    groups.set(asset.categoryId, group)
+  }
+  const sortedGroups = [...groups.entries()].sort((a, b) => a[0] - b[0])
+
+  const workbook = new ExcelJS.Workbook()
+  workbook.creator = 'Manager Device'
+  workbook.created = new Date()
+
+  const sheet = workbook.addWorksheet(`Sổ TSCĐ ${year}`, {
+    views: [{ state: 'frozen', xSplit: 4, ySplit: 10, topLeftCell: 'E11' }],
+    pageSetup: {
+      paperSize: 9,
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      margins: { left: 0.5, right: 0.5, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 },
+      printTitlesRow: '7:10'
+    }
+  })
+  sheet.columns = [
+    { width: 6 },
+    { width: 9 },
+    { width: 10 },
+    { width: 38 },
+    { width: 9 },
+    { width: 12 },
+    { width: 12 },
+    { width: 12 },
+    { width: 16 },
+    { width: 8 },
+    { width: 14 },
+    { width: 8 },
+    { width: 14 },
+    { width: 14 },
+    { width: 18 },
+    { width: 9 },
+    { width: 10 },
+    { width: 9 },
+    { width: 11 },
+    { width: 16 }
+  ]
+
+  /* ------------------------------ Phần đầu sổ ----------------------------- */
+  const budgetCode = settings.budgetCode?.trim() ?? ''
+  sheet.getCell('A1').value = `Mã QHNS: ${budgetCode}`
+  styleBookCell(sheet.getCell('A1'), { border: false })
+  sheet.getCell('P1').value = 'Mẫu số: S24-H'
+  styleBookRange(sheet, 1, 16, 1, 20, { bold: true, align: 'center', border: false }, true)
+
+  sheet.getCell('A2').value = `Đơn vị: ${settings.companyName.toUpperCase()}`
+  styleBookCell(sheet.getCell('A2'), { border: false })
+  sheet.getCell('P2').value =
+    '(Ban hành theo Thông tư số 24/2024/TT-BTC ngày 17/04/2024 của Bộ Tài chính)'
+  styleBookRange(sheet, 2, 16, 2, 20, { size: 10, align: 'center', border: false }, true)
+
+  sheet.getCell('A4').value = 'SỔ TÀI SẢN CỐ ĐỊNH'
+  styleBookRange(sheet, 4, 1, 4, 20, { bold: true, size: 16, align: 'center', border: false }, true)
+  sheet.getRow(4).height = 26
+  sheet.getCell('A5').value = `Năm ${year}`
+  styleBookRange(sheet, 5, 1, 5, 20, { italic: true, align: 'center', border: false }, true)
+
+  /* ------------------------------- Tiêu đề cột ---------------------------- */
+  styleBookRange(sheet, 7, 1, 10, 20, {
+    bold: true,
+    align: 'center',
+    fill: BOOK_HEADER_FILL
+  })
+
+  sheet.getCell('A7').value = 'STT'
+  sheet.getCell('B7').value = 'Ghi tăng tài sản cố định'
+  sheet.getCell('J7').value = 'Khấu hao (hao mòn) tài sản cố định'
+  sheet.getCell('P7').value = 'Ghi giảm TSCĐ'
+  sheet.getCell('T7').value = 'Giá trị còn lại của TSCĐ'
+
+  sheet.getCell('B8').value = 'Chứng từ'
+  sheet.getCell('D8').value = 'Tên, đặc điểm, ký hiệu TSCĐ'
+  sheet.getCell('E8').value = 'Nước sản xuất'
+  sheet.getCell('F8').value = 'Tháng, năm đưa vào sử dụng ở đơn vị'
+  sheet.getCell('G8').value = 'Số hiệu TSCĐ'
+  sheet.getCell('H8').value = 'Thẻ TSCĐ'
+  sheet.getCell('I8').value = 'Nguyên giá TSCĐ'
+  sheet.getCell('J8').value = 'Khấu hao'
+  sheet.getCell('L8').value = 'Hao mòn'
+  sheet.getCell('N8').value = 'Tổng số khấu hao (hao mòn) phát sinh trong năm'
+  sheet.getCell('O8').value =
+    'Lũy kế khấu hao/hao mòn đã tính đến khi chuyển sổ hoặc ghi giảm TSCĐ'
+  sheet.getCell('P8').value = 'Chứng từ'
+  sheet.getCell('R8').value = 'Lý do ghi giảm TSCĐ'
+
+  sheet.getCell('B9').value = 'Số hiệu'
+  sheet.getCell('C9').value = 'Ngày, tháng'
+  sheet.getCell('J9').value = 'Tỷ lệ %'
+  sheet.getCell('K9').value = 'Số tiền'
+  sheet.getCell('L9').value = 'Tỷ lệ %'
+  sheet.getCell('M9').value = 'Số tiền'
+  sheet.getCell('P9').value = 'Số hiệu'
+  sheet.getCell('Q9').value = 'Ngày, tháng'
+
+  const letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', '1', '2', '3', '4', '5', '6=3+5', '7', 'I', 'K', 'L', 'M', '8']
+  letters.forEach((letter, index) => {
+    sheet.getCell(10, index + 1).value = letter
+  })
+
+  sheet.mergeCells('A7:A9')
+  sheet.mergeCells('B7:I7')
+  sheet.mergeCells('B8:C8')
+  sheet.mergeCells('D8:D9')
+  sheet.mergeCells('E8:E9')
+  sheet.mergeCells('F8:F9')
+  sheet.mergeCells('G8:G9')
+  sheet.mergeCells('H8:H9')
+  sheet.mergeCells('I8:I9')
+  sheet.mergeCells('J7:O7')
+  sheet.mergeCells('J8:K8')
+  sheet.mergeCells('L8:M8')
+  sheet.mergeCells('N8:N9')
+  sheet.mergeCells('O8:O9')
+  sheet.mergeCells('P7:S7')
+  sheet.mergeCells('P8:Q8')
+  sheet.mergeCells('R8:S8')
+  sheet.mergeCells('R9:S9')
+  sheet.mergeCells('T7:T9')
+  sheet.getRow(7).height = 30
+  sheet.getRow(8).height = 64
+  sheet.getRow(9).height = 22
+  sheet.getRow(10).height = 20
+
+  /* ------------------------------- Nội dung sổ ---------------------------- */
+  const setMoney = (row: number, col: number, value: number | null): void => {
+    const cell = sheet.getCell(row, col)
+    cell.value = value
+    if (typeof value === 'number') cell.numFmt = BOOK_MONEY_FORMAT
+  }
+  const setRate = (row: number, col: number, value: number): void => {
+    const cell = sheet.getCell(row, col)
+    if (value > 0) {
+      cell.value = value
+      cell.numFmt = BOOK_RATE_FORMAT
+    }
+  }
+
+  let rowIndex = 11
+  const categoryRows: Array<{ row: number; sums: { i: number; m: number; n: number; o: number; t: number } }> = []
+  let grandTotals = { i: 0, m: 0, n: 0, o: 0, t: 0 }
+
+  for (const [categoryId, group] of sortedGroups) {
+    const category = categoryById.get(categoryId)
+    const categoryName = category?.name ?? group[0]?.categoryName ?? 'Tài sản'
+    const fields = fieldsOf(categoryId)
+    const startRow = rowIndex + 1
+    const endRow = rowIndex + group.length
+    const sums = { i: 0, m: 0, n: 0, o: 0, t: 0 }
+
+    // Dòng tiêu đề loại tài sản
+    sheet.getCell(rowIndex, 1).value = `Loại tài sản: ${categoryName}`
+    styleBookRange(sheet, rowIndex, 1, rowIndex, 20, { bold: true })
+    sheet.mergeCells(rowIndex, 1, rowIndex, 8)
+
+    group.forEach((asset, index) => {
+      const row = startRow + index
+      const depreciation = computeYearlyDepreciation(
+        {
+          purchaseDate: asset.purchaseDate,
+          purchasePrice: asset.purchasePrice,
+          depreciationMonths: asset.depreciationMonths,
+          salvageValue: asset.salvageValue
+        },
+        year
+      )
+      sums.i += asset.purchasePrice
+      sums.m += depreciation.depreciationThisYear
+      sums.n += depreciation.depreciationThisYear
+      sums.o += depreciation.accumulatedDepreciation
+      sums.t += depreciation.currentValue
+
+      styleBookRange(sheet, row, 1, row, 20, {})
+      sheet.getCell(row, 1).value = index + 1
+      sheet.getCell(row, 1).alignment = { horizontal: 'center', vertical: 'middle' }
+      sheet.getCell(row, 4).value = bookAssetDescription(asset, fields)
+      sheet.getCell(row, 5).value = ''
+      sheet.getCell(row, 6).value = monthYear(asset.purchaseDate)
+      sheet.getCell(row, 6).alignment = { horizontal: 'center', vertical: 'middle' }
+      sheet.getCell(row, 7).value = asset.code
+      sheet.getCell(row, 8).value = asset.code
+      setMoney(row, 9, asset.purchasePrice)
+      setRate(row, 12, depreciation.annualRate)
+      setMoney(row, 13, depreciation.depreciationThisYear)
+      setMoney(row, 14, depreciation.depreciationThisYear)
+      setMoney(row, 15, depreciation.accumulatedDepreciation)
+      setMoney(row, 20, depreciation.currentValue)
+    })
+
+    // Dòng tổng của loại tài sản
+    const totals: Array<{ col: number; key: keyof typeof sums; letter: string }> = [
+      { col: 9, key: 'i', letter: 'I' },
+      { col: 13, key: 'm', letter: 'M' },
+      { col: 14, key: 'n', letter: 'N' },
+      { col: 15, key: 'o', letter: 'O' },
+      { col: 20, key: 't', letter: 'T' }
+    ]
+    for (const total of totals) {
+      const cell = sheet.getCell(rowIndex, total.col)
+      cell.value = {
+        formula: `SUM(${total.letter}${startRow}:${total.letter}${endRow})`,
+        result: sums[total.key]
+      }
+      cell.numFmt = BOOK_MONEY_FORMAT
+    }
+    categoryRows.push({ row: rowIndex, sums })
+    grandTotals = {
+      i: grandTotals.i + sums.i,
+      m: grandTotals.m + sums.m,
+      n: grandTotals.n + sums.n,
+      o: grandTotals.o + sums.o,
+      t: grandTotals.t + sums.t
+    }
+    rowIndex = endRow + 1
+  }
+
+  // Dòng tổng cộng
+  sheet.getCell(rowIndex, 1).value = 'Cộng'
+  styleBookRange(sheet, rowIndex, 1, rowIndex, 20, { bold: true })
+  sheet.mergeCells(rowIndex, 1, rowIndex, 8)
+  const grandRow = rowIndex
+  const grandColumns: Array<{ col: number; key: keyof typeof grandTotals; letter: string }> = [
+    { col: 9, key: 'i', letter: 'I' },
+    { col: 13, key: 'm', letter: 'M' },
+    { col: 14, key: 'n', letter: 'N' },
+    { col: 15, key: 'o', letter: 'O' },
+    { col: 20, key: 't', letter: 'T' }
+  ]
+  for (const total of grandColumns) {
+    const cell = sheet.getCell(grandRow, total.col)
+    cell.value = {
+      formula: categoryRows.map((category) => `${total.letter}${category.row}`).join('+'),
+      result: grandTotals[total.key]
+    }
+    cell.numFmt = BOOK_MONEY_FORMAT
+  }
+
+  /* -------------------------------- Phần cuối ----------------------------- */
+  const pageCount = Math.max(1, Math.ceil((grandRow - 10) / 28) + 1)
+  const footerRow = grandRow + 2
+
+  sheet.getCell(footerRow, 1).value =
+    `- Sổ này có ${pageCount} trang, đánh số từ trang số 01 đến trang ${String(pageCount).padStart(2, '0')}`
+  styleBookCell(sheet.getCell(footerRow, 1), { border: false })
+  sheet.getCell(footerRow + 1, 1).value = `- Ngày mở sổ: 01/01/${year}`
+  styleBookCell(sheet.getCell(footerRow + 1, 1), { border: false })
+
+  const dateRow = footerRow + 3
+  sheet.getCell(dateRow, 14).value = 'Ngày ..... tháng ..... năm ...........'
+  styleBookRange(sheet, dateRow, 14, dateRow, 20, { italic: true, align: 'center', border: false }, true)
+
+  const signRow = dateRow + 1
+  sheet.getCell(signRow, 1).value = 'Người lập báo cáo'
+  styleBookRange(sheet, signRow, 1, signRow, 5, { bold: true, align: 'center', border: false }, true)
+  sheet.getCell(signRow, 8).value = 'Kế toán trưởng'
+  styleBookRange(sheet, signRow, 8, signRow, 12, { bold: true, align: 'center', border: false }, true)
+  sheet.getCell(signRow, 14).value = 'Thủ trưởng đơn vị'
+  styleBookRange(sheet, signRow, 14, signRow, 20, { bold: true, align: 'center', border: false }, true)
+
+  const signNoteRow = signRow + 1
+  sheet.getCell(signNoteRow, 1).value = '(Ký, họ tên)'
+  styleBookRange(sheet, signNoteRow, 1, signNoteRow, 5, { italic: true, align: 'center', border: false }, true)
+  sheet.getCell(signNoteRow, 8).value = '(Ký, họ tên)'
+  styleBookRange(sheet, signNoteRow, 8, signNoteRow, 12, { italic: true, align: 'center', border: false }, true)
+  sheet.getCell(signNoteRow, 14).value = '(Ký, họ tên, đóng dấu)'
+  styleBookRange(sheet, signNoteRow, 14, signNoteRow, 20, { italic: true, align: 'center', border: false }, true)
+
+  /* --------------------- Sheet phụ: cấu hình thiết bị --------------------- */
+  const configSheet = addReportSheet(
+    workbook,
+    uniqueSheetName('Cấu hình thiết bị', new Set([`Sổ TSCĐ ${year}`.toLowerCase()])),
+    'CẤU HÌNH THIẾT BỊ TRONG SỔ TÀI SẢN CỐ ĐỊNH',
+    `Năm ${year} · ${assets.length} thiết bị · Lập ngày ${formatDate(todayISO())}`,
+    [
+      { header: 'STT', width: 6 },
+      { header: 'Mã thiết bị', width: 16 },
+      { header: 'Tên thiết bị', width: 38 },
+      { header: 'Danh mục', width: 20 },
+      { header: 'Model', width: 22 },
+      { header: 'Số serial', width: 22 },
+      { header: 'Hãng sản xuất', width: 16 },
+      { header: 'Phòng ban', width: 24 },
+      { header: 'Người sử dụng', width: 24 },
+      { header: 'Nguyên giá', width: 16 },
+      { header: 'Tỷ lệ hao mòn/năm', width: 14 },
+      { header: 'Lũy kế đến năm sổ', width: 18 },
+      { header: 'Giá trị còn lại', width: 16 },
+      { header: 'Cấu hình đầy đủ', width: 70 }
+    ]
+  )
+  assets.forEach((asset, index) => {
+    const depreciation = computeYearlyDepreciation(
+      {
+        purchaseDate: asset.purchaseDate,
+        purchasePrice: asset.purchasePrice,
+        depreciationMonths: asset.depreciationMonths,
+        salvageValue: asset.salvageValue
+      },
+      year
+    )
+    const row = configSheet.addRow([
+      index + 1,
+      asset.code,
+      asset.name,
+      asset.categoryName,
+      asset.model ?? '',
+      asset.serialNumber ?? '',
+      asset.manufacturer ?? '',
+      asset.departmentName ?? '',
+      allocationOwner(asset),
+      asset.purchasePrice,
+      depreciation.annualRate,
+      depreciation.accumulatedDepreciation,
+      depreciation.currentValue,
+      specSummary(asset.specs, fieldsOf(asset.categoryId))
+    ])
+    row.alignment = { vertical: 'top', wrapText: true }
+    row.getCell(10).numFmt = '#,##0'
+    row.getCell(11).numFmt = '0.00%'
+    row.getCell(12).numFmt = '#,##0'
+    row.getCell(13).numFmt = '#,##0'
+  })
+  configSheet.getColumn(1).alignment = { horizontal: 'center' }
+
+  const result = await savePath(
+    workbook,
+    `So_TSCD_${year}_${bookUnitSlug(settings.companyName)}.xlsx`,
+    `Xuất sổ tài sản cố định năm ${year}`
+  )
+  if (!result.canceled) {
+    logActivity(
+      user,
+      'Xuất sổ tài sản cố định (S24-H)',
+      'report',
+      null,
+      `Năm ${year}, ${assets.length} thiết bị, ${sortedGroups.length} loại tài sản`
+    )
+    result.count = assets.length
   }
   return result
 }

@@ -85,7 +85,8 @@ const api: WindowApi = {
   },
   reports: {
     get: (params) => invoke('reports:get', params),
-    export: (params) => invoke('reports:export', params)
+    export: (params) => invoke('reports:export', params),
+    exportFixedAssetBook: (params) => invoke('reports:exportFixedAssetBook', params)
   },
   infrastructure: {
     get: () => invoke('infrastructure:get'),

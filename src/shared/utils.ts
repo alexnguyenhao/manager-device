@@ -100,6 +100,78 @@ export function computeDepreciation(
   }
 }
 
+/* --------------------- Khấu hao theo năm (Mẫu S24-H) -------------------- */
+
+export interface YearlyDepreciationResult {
+  /** Tỷ lệ khấu hao (hao mòn) mỗi năm, ví dụ 0.2 = 20%/năm */
+  annualRate: number
+  /** Số năm đã đưa vào sử dụng tính đến năm sổ */
+  yearsUsed: number
+  /** Số khấu hao (hao mòn) phát sinh trong năm sổ */
+  depreciationThisYear: number
+  accumulatedDepreciation: number
+  currentValue: number
+}
+
+/**
+ * Tỷ lệ khấu hao năm suy ra từ thời gian sử dụng (tháng).
+ * Thời gian 60 tháng => 20%/năm; 96 tháng => 12,5%/năm.
+ */
+export function annualDepreciationRate(depreciationMonths: number): number {
+  const months = Math.floor(Number(depreciationMonths) || 0)
+  if (months <= 0) return 0
+  // Làm tròn 4 chữ số thập phân giống tỷ lệ % ghi trên sổ (0,0667 = 6,67%/năm).
+  return Math.round((12 / months) * 10000) / 10000
+}
+
+function purchaseYear(purchaseDate: string | null | undefined): number | null {
+  if (!purchaseDate) return null
+  const date = new Date(`${purchaseDate.slice(0, 10)}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return null
+  return date.getFullYear()
+}
+
+/**
+ * Khấu hao đường thẳng theo năm, dùng cho Sổ tài sản cố định (Mẫu S24-H):
+ * lũy kế = nguyên giá x tỷ lệ %/năm x số năm đã sử dụng, không vượt quá nguyên giá.
+ */
+export function computeYearlyDepreciation(
+  input: DepreciationInput,
+  year: number
+): YearlyDepreciationResult {
+  const price = Math.max(0, Number(input.purchasePrice) || 0)
+  const annualRate = annualDepreciationRate(input.depreciationMonths)
+  const entryYear = purchaseYear(input.purchaseDate)
+  const yearsUsed = entryYear === null ? 0 : Math.max(0, Math.floor(year) - entryYear)
+  const salvage = Math.min(Math.max(0, Number(input.salvageValue) || 0), price)
+
+  if (price <= 0 || annualRate <= 0 || entryYear === null) {
+    return {
+      annualRate,
+      yearsUsed,
+      depreciationThisYear: 0,
+      accumulatedDepreciation: 0,
+      currentValue: price
+    }
+  }
+
+  const depreciable = price - salvage
+  const accumulatedAt = (years: number): number =>
+    Math.min(depreciable, Math.round(depreciable * annualRate * Math.max(0, years)))
+
+  const accumulatedDepreciation = accumulatedAt(yearsUsed)
+  const previousYear = accumulatedAt(Math.max(0, yearsUsed - 1))
+  const depreciationThisYear = Math.max(0, accumulatedDepreciation - previousYear)
+
+  return {
+    annualRate,
+    yearsUsed,
+    depreciationThisYear,
+    accumulatedDepreciation,
+    currentValue: Math.round(price - accumulatedDepreciation)
+  }
+}
+
 /** Bỏ dấu tiếng Việt để tìm kiếm không phân biệt dấu */
 export function removeDiacritics(value: string): string {
   return value

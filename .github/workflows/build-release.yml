@@ -23,6 +23,9 @@ jobs:
           - os: ubuntu-latest
             target: --linux
             artifact: linux
+          - os: macos-latest
+            target: --mac
+            artifact: macos
 
     steps:
       - name: Checkout
@@ -53,6 +56,8 @@ jobs:
             release/*.exe
             release/*.blockmap
             release/*.AppImage
+            release/*.dmg
+            release/*.zip
             release/*.yml
           if-no-files-found: error
 

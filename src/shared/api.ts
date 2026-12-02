@@ -32,6 +32,7 @@ import type {
   Employee,
   EmployeeInput,
   ExportResult,
+  FixedAssetBookParams,
   ImportResult,
   Location,
   LocationInput,
@@ -135,6 +136,7 @@ export interface WindowApi {
   reports: {
     get: (params: ReportParams) => Promise<ReportData>
     export: (params: ReportParams) => Promise<ExportResult>
+    exportFixedAssetBook: (params: FixedAssetBookParams) => Promise<ExportResult>
   }
   infrastructure: {
     get: () => Promise<InfrastructureOverview>
